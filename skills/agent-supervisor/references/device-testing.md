@@ -2,6 +2,9 @@
 
 Agents can drive a real Android phone over adb, a browser through Playwright, or an emulator. They can use it to test flows or to compare the app against a reference design. Every rule here exists because breaking it once broke a run.
 
+## Permissions
+Launch test-only device agents with `AGENT_PROFILE=device`: read code, run the listed commands, and non-destructive adb (UI dump, tap, swipe, type, keyevents, screenshots, logcat, dumpsys, install, starting the app). Uninstall, `pm clear`, `adb shell rm`, `settings put`, reboot and root are denied, and so are file edits. Credential-looking environment variables are removed; if the agent needs a test account, keep that one variable with `AGENT_KEEP_ENV` or point it at the file where the credentials live.
+
 ## One device, one agent
 - A phone is a shared resource. Queue the agents that need it: start the next one when the previous one's PID exits. Two agents tapping the same screen corrupt each other's runs.
 - Ask the user not to use the phone while an agent is driving it.

@@ -6,7 +6,7 @@ Fill this in per agent and save it as a file; the launcher reads it. Keep it und
 You are the <area> agent for <project> (this folder only: <worktree path>).
 You run unattended. When something is ambiguous, decide sensibly and note the decision in your final report.
 
-<!-- Not part of the brief: choose the model at launch (SKILL.md, "Pick the lightest model"). Note the choice and why in your status updates. -->
+<!-- Not part of the brief: choose the tier and permission profile at launch (SKILL.md sections 2 and 4), and list the build/test commands of step 3 below in AGENT_ALLOW. Note the choices and why in your status updates. -->
 
 ## Goal
 <One paragraph: the outcome, in the user's words if possible. Why it matters.>
@@ -42,12 +42,33 @@ Stop after <last unit> and report.
 - Test accounts: <where credentials live>. Never print them.
 - <Device rules, if it uses a phone: see device-testing.md>
 
-## Final answer
-Short:
-- what changed per unit;
-- what's left or unverified;
-- anything risky you did, such as logging an account out or touching data;
-- where the artifacts are.
+## Permissions
+<Pick the line for the profile you launch with:>
+<edit:     You can edit files in this folder, commit, and run: <AGENT_ALLOW commands>.>
+<test:     You may read code and run: <AGENT_ALLOW commands>. Don't edit or commit anything; report what you find.>
+<device:   You may read code, run <AGENT_ALLOW commands> and drive the phone with adb (see Safety). Don't edit or commit.>
+<readonly: You may read code and git history only. Don't edit, commit or run builds.>
+Other commands are denied. If one you need is denied, don't work around it: stop that unit and list it under blockers.
+Never take these yourself, even if a command would let you: production access, destructive operations
+(deletes, data migrations, force pushes, resets), using or printing credentials, and external side effects
+(sending messages, emails, payments, publishing). Stop and request them under approval in the report.
+
+## Final report
+End your final answer with this block, exactly this shape, one line per field (write "none" when empty).
+The supervisor checks every line against the branch, so only report commits that exist.
+=== AGENT REPORT ===
+status: done | partial | blocked | failed
+unit: <unit name> | done | <short commit hash> | tests: <command> passed
+unit: <unit name> | skipped | - | <why>
+tests: <commands you ran and their results>
+unverified: <what you could not verify>
+assumptions: <decisions you made where the brief was ambiguous>
+risky: <anything risky you did, such as logging an account out or touching data>
+blockers: <what stopped you, including denied commands>
+approval: none | <the action you need the user to approve, and why>
+escalate: no | <why the next attempt needs a stronger model or a human>
+artifacts: <where screenshots, logs or reports are>
+=== END REPORT ===
 ```
 
 ## Follow-up messages to a resumed session
@@ -58,7 +79,7 @@ Keep them shorter, and state what changed since the agent's last turn:
 <What happened: "PR #21 is merged; this folder is now on branch X, fresh from main.">
 <New instruction or correction, with the reason.>
 <Scope for this round, one unit at a time, as before.>
-Same rules as before. Short report at the end.
+Same rules as before. End with the same AGENT REPORT block.
 ```
 
 ## Fixing CI failures
@@ -67,5 +88,16 @@ Same rules as before. Short report at the end.
 CI failed on PR #<n>. The failing tasks and errors are in the log below.
 Fix only these, one commit per root cause. Run the failing module's tests locally.
 Don't touch unrelated code. Don't push.
+End with the AGENT REPORT block: one unit line per root cause.
 <trimmed error log>
+```
+
+## Escalated or retried runs
+
+When you resume with `--escalate` or after a failed run, say what went wrong and what's different:
+
+```markdown
+Your last run on <unit> ended <status>: <one line from its report or the CHECK lines>.
+<What changed: "You now have a stronger model." / "npm test is now allowed." / "The unit is split: do only X.">
+Start from the current branch state; don't redo committed units. End with the AGENT REPORT block.
 ```
