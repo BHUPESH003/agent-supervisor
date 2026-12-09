@@ -9,7 +9,9 @@
 #   - every unit reported done names a commit that exists and is on top of the base;
 #   - commits the report doesn't mention, and uncommitted work left behind;
 #   - files committed outside the agent's ownership (AGENT_OWNS) and junk or secrets in the commits;
-#   - assumptions, unverified items, risky actions and escalation requests, surfaced for your review.
+#   - with a readonly, test or device profile, any edit to tracked files;
+#   - assumptions, unverified items, risky actions and escalation requests, surfaced for your review;
+#   - APPROVE lines: actions the worker needs the user to approve (it must not have taken them).
 # Exit 0 when nothing needs a look, 1 when something does.
 set -uo pipefail
 
@@ -70,10 +72,20 @@ else
     v=$(field "$k" | head -1)
     case $(tr '[:upper:]' '[:lower:]' <<<"$v") in ""|none|no|n/a|-) ;; *) note "$k: $v" ;; esac
   done
+  # Actions the worker was not allowed to take and asks the user for (prod, destructive, credentials,
+  # external side effects). Never grant these yourself: ask the user, then do it or relaunch one unit.
+  v=$(field approval | head -1)
+  case $(tr '[:upper:]' '[:lower:]' <<<"$v") in ""|none|no|n/a|-) ;; *) echo "APPROVE needs the user's approval: $v" ;; esac
   [ "$status" = done ] && [ -n "$(git status --porcelain)" ] && flag "status done, but uncommitted changes are left"
 fi
 
 changed=$(git diff --name-only "$base...HEAD" 2>/dev/null)
+profile=$(cat "$state/profile" 2>/dev/null)
+case $profile in
+  readonly|test|device)
+    edits=$(git status --porcelain --untracked-files=normal | grep -v '^??' | cut -c4- | head -5 | paste -sd' ' -)
+    [ -n "$edits" ] && flag "profile $profile allows no edits, but files changed: $edits" ;;
+esac
 if [ -n "$changed" ]; then
   junk=$(grep -E "$JUNK" <<<"$changed" | head -5)
   [ -n "$junk" ] && flag "junk or secrets committed: $(tr '\n' ' ' <<<"$junk")"

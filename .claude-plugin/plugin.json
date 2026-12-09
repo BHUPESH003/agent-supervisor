@@ -1,7 +1,7 @@
 {
   "name": "agent-supervisor",
   "version": "0.3.0",
-  "description": "Claude as supervisor (orchestrator), coding agents as workers: worktree-per-agent, least-privilege permission profiles, explicit supervisor/worker model routing with evidence-based escalation, structured worker reports checked against git, retry/time budgets, per-worker cost tracking, integration conflict detection, verify once in CI, safe cleanup. Distilled from building a production app with ~15 parallel agents.",
+  "description": "Claude as supervisor (orchestrator), coding agents as workers: worktree-per-agent, adaptive run planning, least-privilege permission profiles with an approval gate, explicit supervisor/worker model routing with evidence-based escalation, structured worker reports checked against git, retry/time budgets, per-worker cost tracking, integration conflict detection, verify once in CI, safe cleanup. Distilled from building a production app with ~15 parallel agents.",
   "author": {
     "name": "BHUPESH003"
   },
@@ -17,6 +17,7 @@
     "ci",
     "orchestrator-worker",
     "model-routing",
-    "permissions"
+    "permissions",
+    "codex"
   ]
 }

@@ -7,7 +7,7 @@
     {
       "name": "agent-supervisor",
       "source": "./",
-      "description": "Supervise parallel coding agents (Kiro, Claude Code, any headless CLI) from Claude: briefs, worktrees, permission profiles, model routing and escalation, checked reports, budgets, cost tracking, conflict detection, CI-once verification, cleanup."
+      "description": "Supervise parallel coding agents (Kiro, Codex, Claude Code, any headless CLI) from Claude: briefs, worktrees, permission profiles, model routing and escalation, checked reports, budgets, cost tracking, conflict detection, CI-once verification, cleanup."
     }
   ]
 }

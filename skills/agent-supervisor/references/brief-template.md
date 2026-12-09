@@ -43,8 +43,15 @@ Stop after <last unit> and report.
 - <Device rules, if it uses a phone: see device-testing.md>
 
 ## Permissions
-You can edit files in this folder, commit, and run: <the commands in AGENT_ALLOW>. Other commands are denied.
-If a command you need is denied, don't work around it: stop that unit and list it under blockers.
+<Pick the line for the profile you launch with:>
+<edit:     You can edit files in this folder, commit, and run: <AGENT_ALLOW commands>.>
+<test:     You may read code and run: <AGENT_ALLOW commands>. Don't edit or commit anything; report what you find.>
+<device:   You may read code, run <AGENT_ALLOW commands> and drive the phone with adb (see Safety). Don't edit or commit.>
+<readonly: You may read code and git history only. Don't edit, commit or run builds.>
+Other commands are denied. If one you need is denied, don't work around it: stop that unit and list it under blockers.
+Never take these yourself, even if a command would let you: production access, destructive operations
+(deletes, data migrations, force pushes, resets), using or printing credentials, and external side effects
+(sending messages, emails, payments, publishing). Stop and request them under approval in the report.
 
 ## Final report
 End your final answer with this block, exactly this shape, one line per field (write "none" when empty).
@@ -58,6 +65,7 @@ unverified: <what you could not verify>
 assumptions: <decisions you made where the brief was ambiguous>
 risky: <anything risky you did, such as logging an account out or touching data>
 blockers: <what stopped you, including denied commands>
+approval: none | <the action you need the user to approve, and why>
 escalate: no | <why the next attempt needs a stronger model or a human>
 artifacts: <where screenshots, logs or reports are>
 === END REPORT ===

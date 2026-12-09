@@ -9,7 +9,21 @@ You are the **supervisor** (the orchestrator). Worker agents write the code. You
 
 The loop, per task: **plan → brief → route a model → launch with a permission profile → watch → check the report → detect conflicts → verify once in CI → retry, escalate or take over only when needed.**
 
+Two roles, two kinds of model. You, the supervisor, need judgment: you stay on an Opus-class model for the whole run (section 4). Workers need execution: each gets the lightest tier its unit allows. Workers can be different CLIs in one run, for example Kiro on the frontend, Codex on the backend and Claude Code on tests.
+
 This playbook comes from building a production Android app from scratch with about 15 parallel worker agents. Each rule below exists because skipping it cost real time once. The reasons are given so you can apply them to situations the rules don't cover. It deliberately uses plain CLIs, git worktrees and shell scripts rather than an orchestration framework: the state you need (commits, diffs, reports, logs) already lives in git and files.
+
+## Plan the run adaptively
+
+Don't assign workers the same way every time. Triage the request first, and write the result as a run plan (`references/run-plan.md`):
+1. **Understand the request:** for each task, its complexity, its risk (what a wrong change costs), the modules it touches, and what it depends on.
+2. **Decide whether delegating is worth it:** small tasks are yours, large ones go to workers (next section).
+3. **Choose the model:** the tier from complexity and the cost of failure (section 4).
+4. **Choose the parallelism:** independent tasks run in the same wave; dependent ones wait for their prerequisite's commit, merge or PID.
+5. **Choose the permissions and budget** per worker (sections 2 and 4), and collect the approvals you'll need from the user before the wave starts.
+6. **Evaluate and re-plan on evidence** after each worker exits: check its report, then mark it done, escalate, take it over, or add a row for a conflict.
+
+Show the user the plan when it has more than two workers or any strong-tier, `full`, money, auth or data row.
 
 ## Delegate only what earns it
 
@@ -33,18 +47,37 @@ When in doubt, a task that takes you under about five minutes and touches no run
 
 ## 2. Give each worker the least permission that works
 
-Workers run unattended, so their permissions are the real safety boundary; the brief's rules are the second line. `launch-agent.sh` takes `AGENT_PROFILE`:
+Workers run unattended, so their permissions are a safety boundary; the brief's rules are the second line. A separate worktree is **not** a boundary: it keeps agents from colliding, but an agent with a shell can still read or write anything your user account can. `launch-agent.sh` takes `AGENT_PROFILE`:
 
 | Profile | For | What the worker may do |
 |---|---|---|
-| `readonly` | reviews, research, CI log triage, device test reports | read files, read-only git; extra commands only via `AGENT_ALLOW` |
-| `edit` (default) | ordinary implementation | edit files in its worktree, `git add`/`commit`, and the build/test commands you list in `AGENT_ALLOW` (e.g. `"npm test,./gradlew :app:testDebugUnitTest,adb"`); no push, `curl`, `rm -rf`, `git reset --hard`/`clean`/`config` |
-| `full` | only inside a disposable sandbox or container, and only when the user agrees | everything except the push and destructive-git deny list |
+| `readonly` | research, code review, CI log triage | read files in the worktree (plus `AGENT_READ_DIRS`), read-only git |
+| `test` | running tests and reporting, a testing worker that must not change code | `readonly` plus the commands in `AGENT_ALLOW`; no edits |
+| `device` | driving a phone over adb (section 8) | `test` plus non-destructive adb (UI dump, tap, type, screenshot, logcat, install); uninstall, `pm clear`, `rm`, `settings put`, reboot and root are denied |
+| `edit` (default) | ordinary implementation | `readonly` plus editing files in its worktree, `git add`/`commit` and the `AGENT_ALLOW` commands (e.g. `"npm test,./gradlew :app:testDebugUnitTest"`) |
+| `full` | only in a disposable sandbox or container, and only when the user agrees | everything except the push, secret-file and destructive-git deny list |
 
-- **Every profile blocks pushes.** The launcher points each remote's push URL at a dead path for the worker's git (lift it with `AGENT_ALLOW_PUSH=1` only if the user asks). You push after review.
+What every profile except `full` also does:
+- **Blocks pushes.** Each remote's push URL points at a dead path for the worker's git (`AGENT_ALLOW_PUSH=1` lifts it, only if the user asks). You push after review.
+- **Keeps credentials with you.** Environment variables that look like credentials (`*TOKEN*`, `*SECRET*`, `*PASSWORD*`, `*API_KEY*`, `DATABASE_URL`, ...) are removed from the worker's environment; the agent CLIs' own login variables stay. The launcher prints the names it removed. Keep one on purpose with `AGENT_KEEP_ENV`, and only for staging or sandbox credentials.
+- **Denies reads of secret folders** (`~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.kube`, `~/.netrc`, ...) and network tools (`curl`, `wget`, `ssh`) for Claude Code workers.
+
+How strong the boundary is depends on the CLI:
+
+| CLI | Boundary | Notes |
+|---|---|---|
+| Codex | **OS sandbox**: `read-only` or `workspace-write` (writes only in the worktree, no network by default) | the strongest of the presets |
+| Claude Code | tool rules: file reads and edits limited to the worktree, a command allowlist, deny rules | rules don't confine what an allowed command does (an `npm test` script can read anything); turn on Claude Code's sandbox or run in a container for an OS boundary |
+| Kiro | tool trust: `fs_read`, `fs_write`, `execute_bash` | the shell is all-or-nothing from the command line; use a Kiro agent config (`AGENT_KIRO_AGENT`) for command allow/deny lists |
+| custom | none applied | put the CLI's own sandbox or approval flags in `AGENT_CMD` |
+
+When the worker touches anything that matters (a live backend, a real device with personal data, credentials), prefer Codex's sandbox, a container or a VM over tool rules alone.
+
+### Approval gate
+Some actions are never the worker's to take, whatever the profile: **production access, destructive operations (deletes, data migrations, force pushes), credentials, and external side effects** (sending messages, emails, payments, publishing). The brief tells the worker to stop and request them in the report's `approval:` field instead. `report.sh` prints them as `APPROVE` lines. Ask the user (AskUserQuestion when available), then either do the action yourself or relaunch that one unit with the narrowest wider profile; never widen a profile on a worker's say-so. Ask for approvals you can foresee before the wave starts, from the run plan.
+
 - **List the exact build and test commands** in `AGENT_ALLOW` rather than reaching for `full`. A worker denied a command reports it as a blocker; add it and resume.
-- **Kiro's shell trust is all-or-nothing** from the command line; for command-level allow/deny lists use a Kiro agent config (`AGENT_KIRO_AGENT`). Custom CLIs get no profile: put their own approval flags in `AGENT_CMD`. See `references/agent-clis.md`.
-- Keep production credentials out of the worker's environment. Pass staging or sandbox ones only.
+- `report.sh` flags any file edit made under `readonly`, `test` or `device`.
 
 ## 3. Write the brief
 
@@ -54,13 +87,15 @@ Use `references/brief-template.md`. The parts that matter most:
 2. **Run only scoped tests.** The agent runs the touched module's tests, never the full build and lint. CI does that once (see section 5).
 3. **Spell out safety.** Name the environment it may touch (staging, a sandbox). List what it must never do (prod calls, sending messages or payments, printing secrets, pushing). Say who runs database scripts. Agents follow explicit rules well and invent their own badly.
 4. **Set the commit rules.** The agent commits per unit with the repo's git identity, never passes `-c user.*`, and never pushes; you push after review. It checks `git status` before every commit so build junk (`bin/`, screenshots) doesn't slip in.
-5. **Require the structured completion report** from the template: a block between `=== AGENT REPORT ===` and `=== END REPORT ===` with `status` (done, partial, blocked, failed), one `unit:` line per unit with its commit, the tests run, what's unverified, the assumptions it made, anything risky, blockers, and whether it thinks it needs escalation. The launcher extracts it and `report.sh` checks it. Free-text reports can't be checked; this one can.
+5. **State its permissions and the approval rule.** Say what it may run, and that production, destructive, credential and external actions are requested in the report, never taken.
+6. **Require the structured completion report** from the template: a block between `=== AGENT REPORT ===` and `=== END REPORT ===` with `status` (done, partial, blocked, failed), one `unit:` line per unit with its commit, the tests run, what's unverified, the assumptions it made, anything risky, blockers, actions needing approval, and whether it thinks it needs escalation. The launcher extracts it and `report.sh` checks it. Free-text reports can't be checked; this one can.
 
 ## 4. Route models: supervisor and workers
 
 Routing is explicit, and decided by you per worker when you write its brief.
 
-- **The supervisor (you) stays on the strongest model available.** Planning, splitting, routing, reviewing diffs and reports, and deciding when to escalate are the judgment calls the whole run depends on. Don't hand them to a light worker.
+- **The supervisor (you) runs on an Opus-class model.** Planning, splitting, routing, reviewing diffs and reports, and deciding when to escalate are the judgment calls the whole run depends on, and a supervisor mistake is multiplied across every worker. If this session isn't on an Opus-class model, tell the user before planning a multi-worker run and suggest switching (`/model opus` in Claude Code); carry on only if they say so, and then keep strong-tier units for workers you supervise more closely. Don't hand supervision to a worker, however strong its model.
+- **Supervisor and worker models are separate choices.** Your model never sets a worker's tier, and a worker's tier never changes yours. Record both in the run plan.
 - **Each worker gets a tier**, the lightest that can do its unit well. Launch with `AGENT_TIER=light|mid|strong`; the launcher maps the tier to the CLI's model and remembers it per worktree. Claude Code has a built-in mapping (haiku, sonnet, opus); for other CLIs set `AGENT_MODEL_LIGHT/MID/STRONG` or a `models.conf` (see `references/agent-clis.md`). `AGENT_MODEL` overrides the tier for a one-off.
 
 | Work | Tier |
@@ -77,14 +112,23 @@ Routing is explicit, and decided by you per worker when you write its brief.
 
 ### Escalate only when necessary
 
-Start light where a unit is cheap to redo, and move up only on evidence. When a run ends without a verified `done`, take the first step that fits:
+Escalation is a loop driven by evidence, not by a hunch:
 
-1. **Retry on the same tier** when the cause was outside the model: a missing permission (add it to `AGENT_ALLOW`), a vague brief (sharpen it), a flaky device or network, or a timeout on a unit that was too big (split it). Resume with the fix.
-2. **Escalate one tier** (`launch-agent.sh ... --resume --escalate`) when the work itself beat the model: the same unit failed twice, the report admits it's stuck or asks for escalation, the diff shows it misunderstood the design, or the review found a wrong approach rather than a slip. The session keeps its context; only the model changes, at a unit boundary.
-3. **Take it over or split it** when the strong tier also fails (the launcher refuses a fourth step with `ESCALATION_EXHAUSTED`), or when the fix is small enough to be faster yourself.
-4. **Ask the user** when the blocker is a decision, access or credentials only they have, or when the retry budget is spent and you can't tell why.
+1. **The worker gets a precise unit** and attempts it.
+2. **You evaluate the evidence:** the launcher's exit line, the `report.sh` checks, the diff, the tests it ran. A run counts as done only when the report says `done` and the checks pass.
+3. **If it wasn't done, name the cause**, then take the first step that fits:
 
-Never escalate on a hunch, and never retry blindly. Record why in your status update.
+| Cause | Evidence | Step |
+|---|---|---|
+| Outside the model: missing permission, vague brief, flaky device or network, unit too big | denied command in `blockers`, questions in `assumptions`, a timeout, adb drops | **Fix the cause and retry on the same tier**, in the same session: add to `AGENT_ALLOW`, sharpen or split the brief |
+| The work beat the model: a slip or a local misunderstanding | the same unit failed twice, the report asks to escalate, review found a wrong approach on a well-specified unit | **Escalate one tier**: `launch-agent.sh ... --resume --escalate` |
+| Architectural or ambiguous: the design is unclear, the failure crosses modules, or concurrency, security or data integrity is involved | the report's assumptions contradict each other or the spec, fixes keep moving the bug, `CHECK` lines show edits outside ownership | **Jump straight to strong**: `--resume --escalate-to strong`. Don't spend a run on mid |
+| Strong also failed, or the fix is small | `ESCALATION_EXHAUSTED`, or a few lines you can see | **Take it over or split it** |
+| A decision, access or credentials only the user has, or the budget is spent and you can't tell why | `approval:`, `BUDGET_SPENT` | **Ask the user** |
+
+4. **Retry in the existing session** (`--resume`) so the worker keeps its context; only the model or the brief changes, at a unit boundary. Use the "Escalated or retried runs" follow-up in `references/brief-template.md` to say what went wrong and what changed.
+
+Never retry the same unit with the same model and the same brief. Each escalation is logged in `<git-dir>/agent/escalations`; say why in your status update.
 
 ### Budgets
 
@@ -104,6 +148,7 @@ Never escalate on a hunch, and never retry blindly. Record why in your status up
 ### Check the report against the evidence
 When a worker exits, the launcher prints `AGENT_EXIT`, the report status, time, cost and tier, the commits it landed, and the output of `scripts/report.sh`. Treat the report as claims to verify, not facts:
 - `CHECK` lines are mismatches: a unit marked done without a commit, a commit hash that doesn't exist or isn't on the branch, no report at all, uncommitted work left behind with status done, junk or secrets in the commits, or files changed outside the agent's ownership. Resolve each before pushing.
+- `APPROVE` lines are actions the worker needs the user to approve; see the approval gate in section 2.
 - `REVIEW` lines are things you must judge: assumptions it made, what it couldn't verify, anything risky, commits it didn't mention, an escalation request. Accept, correct (resume with the correction), or put them in the PR description as unverified.
 - Then read the diff yourself for scope, secrets and junk. That review is cheap and it's your job; full builds are CI's job.
 
@@ -134,7 +179,7 @@ Agents can drive a real phone over adb, or a browser, and take screenshots to co
 - Keep the app in the foreground.
 - Skip screenshots over 2 MB.
 - Never type credentials anywhere except a verified sign-in screen.
-- Add `adb` to `AGENT_ALLOW` for the edit profile, or use `readonly` plus `AGENT_ALLOW=adb` for a test-only run.
+- Use the `device` profile for test-only runs. A worker that also fixes code needs `edit` plus the adb commands in `AGENT_ALLOW`.
 
 ## 9. Cleanup
 
@@ -143,6 +188,6 @@ Remove worktrees only when **no agent is running in them**. We once deleted a fo
 ## Working with the user
 
 - **The user merges.** You push branches and open PRs with clear descriptions: what changed, what wasn't verified, the assumptions workers made, and departures from spec. Don't merge unless they ask.
-- **Confirm before outward-facing or destructive actions:** public repos, deleting branches, mutating live data, publishing, the `full` permission profile.
+- **Confirm before outward-facing or destructive actions:** public repos, deleting branches, mutating live data, publishing, the `full` permission profile, and every `APPROVE` line a worker raises.
 - **Status answers** come first, in plain words: what's running, what landed, what's next, the ETA, and spend if notable. Then any decision you need from them, such as an escalation past the strong tier.
 - **When an agent did something surprising**, tell the user plainly. Examples: it typed a password somewhere odd, logged an account out, touched data, or its report claimed work that isn't on the branch. Finding out later is worse.
